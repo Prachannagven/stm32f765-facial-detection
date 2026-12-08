@@ -1,0 +1,11 @@
+# Everything here is regenerated or downloaded; only sources are pushed.
+.venv/
+build*/
+data/
+generated/
+out/
+__pycache__/
+*.pyc
+*.pgm
+*.ppm
+*.log
