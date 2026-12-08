@@ -10,9 +10,12 @@
 #include <algorithm>
 #include <string>
 #include <vector>
+#include "app.h"
 #include "vision.h"
 
 using namespace fd;
+
+void fd::fd_write(const void* d, uint32_t n) { fwrite(d, 1, n, stdout); }
 
 static bool read_pnm(const char* path, std::vector<uint8_t>& out, int& w, int& h) {
     FILE* f = fopen(path, "rb");
@@ -49,15 +52,6 @@ static void write_pgm(const std::string& path, const uint8_t* px, int w, int h) 
     fprintf(f, "P5\n%d %d\n255\n", w, h);
     fwrite(px, 1, (size_t)w * h, f);
     fclose(f);
-}
-
-static void draw_rect(uint8_t* px, int w, int h, int x0, int y0, int rw, int rh, uint8_t v) {
-    for (int x = x0; x < x0 + rw; x++)
-        for (int y : {y0, y0 + rh - 1})
-            if (x >= 0 && x < w && y >= 0 && y < h) px[y * w + x] = v;
-    for (int y = y0; y < y0 + rh; y++)
-        for (int x : {x0, x0 + rw - 1})
-            if (x >= 0 && x < w && y >= 0 && y < h) px[y * w + x] = v;
 }
 
 static std::string base(const std::string& p) { return p.substr(p.find_last_of('/') + 1); }
@@ -112,7 +106,52 @@ int main(int argc, char** argv) {
         }
         return 0;
     }
-    // TRACK_MODE
+    if (mode == "track") {
+        // frames: DIR/*.pgm|ppm sorted by name, base size or an integer multiple of it
+        std::vector<std::string> files;
+        if (DIR* d = opendir(in.at(0).c_str())) {
+            while (dirent* e = readdir(d)) {
+                std::string n = e->d_name;
+                if (n.size() > 4 && (n.substr(n.size() - 4) == ".pgm" || n.substr(n.size() - 4) == ".ppm")) files.push_back(in[0] + "/" + n);
+            }
+            closedir(d);
+        }
+        std::sort(files.begin(), files.end());
+        const std::string outdir = in.size() > 1 ? in[1] : "";
+        static App app;
+        app.dp = dp;
+        app.sp.text = true;
+        app.sp.equalize = eq;
+        app.sp.stats_every = 0;
+        app.init();
+        std::vector<uint8_t> gray(FD_BASE_W * FD_BASE_H);
+        for (const auto& f : files) {
+            std::vector<uint8_t> img;
+            int w, h;
+            if (!read_pnm(f.c_str(), img, w, h) || w % FD_BASE_W || h % FD_BASE_H || w / FD_BASE_W != h / FD_BASE_H) {
+                fprintf(stderr, "%s: needs %dx%d or an integer multiple\n", f.c_str(), FD_BASE_W, FD_BASE_H);
+                return 1;
+            }
+            const int k = w / FD_BASE_W;
+            for (int y = 0; y < FD_BASE_H; y++)
+                for (int x = 0; x < FD_BASE_W; x++) {
+                    int acc = 0;
+                    for (int j = 0; j < k; j++)
+                        for (int i = 0; i < k; i++) acc += img[(y * k + j) * w + x * k + i];
+                    gray[y * FD_BASE_W + x] = (uint8_t)((acc + k * k / 2) / (k * k));
+                }
+            app.sp.out_scale = (uint8_t)k;
+            app.process_gray(gray.data(), 0);
+            if (!outdir.empty()) {
+                app.draw(img.data(), w, h, k);
+                write_pgm(outdir + "/" + base(f), img.data(), w, h);
+            }
+        }
+        const Stats& st = app.stats();
+        fprintf(stderr, "%lu frames, %u full passes, %u roi passes, %u motion skips, %lu over budget (host clock)\n",
+                (unsigned long)st.n, app.full_passes, app.roi_passes, app.motion_skips, (unsigned long)st.over_budget);
+        return 0;
+    }
     fprintf(stderr, "unknown mode %s\n", mode.c_str());
     return 2;
 }

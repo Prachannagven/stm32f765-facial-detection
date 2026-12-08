@@ -4,6 +4,7 @@
   opencv : cv2.CascadeClassifier float detectMultiScale [if cv2 importable]
   file   : detections from the host runner (--dets FILE, lines "image NAME ..."/"face x y w h n")
 A detection matches a label if IoU >= 0.4 (Haar boxes are square, WIDER boxes are tall).
+Tracking: eval.py --track data/video/truth.txt TRACKS.txt  (TRACKS = fd_host track stdout)
 """
 import argparse, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -45,15 +46,50 @@ def read_dets(path):
     return out
 
 
+def eval_track(truth_path, tracks_path, iou_thr):
+    truth = {int(t[0]): (list(map(float, t[1:5])), int(t[5])) for t in (l.split() for l in open(truth_path))}
+    tracks = {}
+    for line in open(tracks_path):
+        t = line.split()
+        if t and t[0] == 'F':
+            tracks[int(t[1])] = [(int(a.split(':')[0]), tuple(map(int, a.split(':')[1].split(',')))) for a in t[3:]]
+    first_vis = min(f for f, (_, v) in truth.items() if v)
+    acquired, ids, errs, fp, vis_frames, hit_frames = None, [], [], 0, 0, 0
+    for f in sorted(truth):
+        (cx, cy, w, h), vis = truth[f]
+        g = (cx - w / 2, cy - h / 2, w, h)
+        best = max(tracks.get(f, []), key=lambda tr: iou(g, tr[1]), default=None)
+        ok = best is not None and iou(g, best[1]) >= iou_thr
+        fp += len(tracks.get(f, [])) - (1 if ok else 0)
+        if vis:
+            vis_frames += 1
+            hit_frames += ok
+        if ok:
+            if acquired is None and f >= first_vis:
+                acquired = f
+            ids.append(best[0])
+            b = best[1]
+            errs.append(((b[0] + b[2] / 2 - cx) ** 2 + (b[1] + b[3] / 2 - cy) ** 2) ** 0.5)
+    switches = sum(1 for a, b in zip(ids, ids[1:]) if a != b)
+    lat = 'never' if acquired is None else '%d frames (%.0f ms @24fps)' % (acquired - first_vis, (acquired - first_vis) * 1000 / 24)
+    print('face fully visible from frame %d; acquired after %s' % (first_vis, lat))
+    print('tracked %d/%d visible frames, id switches %d, false track-frames %d' % (hit_frames, vis_frames, switches, fp))
+    if errs:
+        print('centre error: mean %.2f px, max %.2f px' % (sum(errs) / len(errs), max(errs)))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('cascade')
+    ap.add_argument('cascade', nargs='?')
+    ap.add_argument('--track', nargs=2, metavar=('TRUTH', 'TRACKS'))
     ap.add_argument('--eval-dir', default=os.path.join(os.path.dirname(__file__), '..', 'data', 'eval'))
     ap.add_argument('--dets', help='host runner output to score as well')
     ap.add_argument('--scale', type=float, default=1.25)
     ap.add_argument('--min-neighbors', type=int, default=3)
     ap.add_argument('--iou', type=float, default=0.4)
     a = ap.parse_args()
+    if a.track:
+        return eval_track(a.track[0], a.track[1], 0.3)
     gt = {}
     for line in open(os.path.join(a.eval_dir, 'labels.txt')):
         t = line.split()

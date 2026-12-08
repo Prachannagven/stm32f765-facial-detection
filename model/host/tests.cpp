@@ -2,8 +2,10 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <initializer_list>
 #include "face_cascade.h"
+#include "tracker.h"
 #include "vision.h"
 
 using namespace fd;
@@ -109,12 +111,73 @@ static void test_group() {
     CHECK(n == 1 && out[0].w == 60);
 }
 
+static void test_kalman() {
+    Kalman k;
+    k.init(10, 50, 30, 30, 4, 4);
+    for (int t = 1; t <= 40; t++) {
+        k.predict(0.5f, 0.3f, 0.2f);
+        const float noise = (float)((int)(rnd() % 5) - 2) * 0.5f;
+        k.update_pos(10 + 2.0f * t + noise, 50 - 1.0f * t - noise, 4.0f);
+        k.update_size(36, 36, 6.0f);
+    }
+    printf("kalman: v=(%.2f, %.2f) p=(%.1f, %.1f) w=%.1f\n", k.x[4], k.x[5], k.x[0], k.x[1], k.x[2]);
+    CHECK(fabsf(k.x[4] - 2) < 0.3f && fabsf(k.x[5] + 1) < 0.3f);
+    CHECK(fabsf(k.x[0] - 90) < 1.5f && fabsf(k.x[1] - 10) < 1.5f && fabsf(k.x[2] - 36) < 1.0f);
+}
+
+static void test_template() {
+    for (int i = 0; i < FD_BASE_W * FD_BASE_H; i++) img[i] = (uint8_t)rnd();
+    constexpr int T = FD_TMPL, R = FD_SEARCH, N = T + 2 * R;
+    uint8_t tmpl[T * T], win[N * N];
+    for (int tdx : {-8, -3, 0, 5, 8})
+        for (int tdy : {-8, 0, 2, 7}) {
+            const int tx = 60 + tdx, ty = 40 + tdy;   // template location; window centred on (60, 40)
+            for (int y = 0; y < T; y++) memcpy(tmpl + y * T, img + (ty + y) * FD_BASE_W + tx, T);
+            for (int y = 0; y < N; y++) memcpy(win + y * N, img + (40 - R + y) * FD_BASE_W + 60 - R, N);
+            int dx, dy;
+            const uint32_t sad = sad_search(win, tmpl, T, R, dx, dy);
+            if (!(sad == 0 && dx == tdx && dy == tdy)) printf("  want %d,%d got %d,%d sad %u\n", tdx, tdy, dx, dy, sad);
+            CHECK(sad == 0 && dx == tdx && dy == tdy);
+        }
+}
+
+static void test_tracker() {
+    Tracker tr;
+    tr.reset();
+    const Gray g{img, FD_BASE_W, FD_BASE_H, FD_BASE_W};
+    TrackOut o[FD_MAX_TRACKS];
+    Face f[2] = {{20, 20, 30, 30, 9}, {100, 60, 40, 40, 9}};
+    tr.predict(); tr.update(f, 2, g, true);
+    CHECK(tr.count() == 2 && tr.outputs(o, FD_MAX_TRACKS) == 0);   // tentative
+    for (int i = 1; i <= 3; i++) {   // both move right, stay matched -> confirmed, ids stable
+        f[0].x += 2; f[1].x -= 2;
+        tr.predict(); tr.update(f, 2, g, true);
+    }
+    int n = tr.outputs(o, FD_MAX_TRACKS);
+    CHECK(n == 2 && o[0].id == 1 && o[1].id == 2 && iou_pct(o[0].r, Rect{26, 20, 30, 30}) > 70);
+    for (int i = 0; i < tr.p.max_misses; i++) { tr.predict(); tr.update(f + 1, 1, g, true); }   // face 1 disappears
+    CHECK(tr.outputs(o, FD_MAX_TRACKS) == 2);
+    tr.predict(); tr.update(f + 1, 1, g, true);
+    n = tr.outputs(o, FD_MAX_TRACKS);
+    CHECK(n == 1 && o[0].id == 2);
+    Face stray = {5, 80, 24, 24, 4};   // tentative track dropped after a single miss
+    tr.predict(); tr.update(&stray, 1, g, true);
+    CHECK(tr.count() == 2);
+    tr.predict(); tr.update(f + 1, 1, g, true);
+    CHECK(tr.count() == 1);
+    tr.predict(); tr.update(&stray, 1, g, false);   // ROI passes never spawn
+    CHECK(tr.count() == 1);
+}
+
 int main() {
     cascade_init();
     test_integral();
     test_variance();
     test_stage0();
     test_group();
+    test_kalman();
+    test_template();
+    test_tracker();
     printf(g_fail ? "%d FAILED\n" : "all tests passed\n", g_fail);
     return g_fail;
 }

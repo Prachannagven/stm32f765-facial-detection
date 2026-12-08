@@ -52,6 +52,7 @@ public:
     const Hit* hits() const { return hits_; }
     int faces(Face* out, int max_out) const;
     uint32_t windows() const { return nwin_; }
+    uint32_t prep_cycles = 0;   // accumulated resize+integral cycles (caller resets)
 
 private:
     bool next_level();

@@ -16,7 +16,8 @@ set(FD_HOT_BYTES 16384 CACHE STRING "DTCM bytes for hot cascade stages")
 math(EXPR FD_STRIDE "${FD_BASE_W} + 1")
 
 set(FD_SRC
-  ${FD_DIR}/src/vision/image.cpp ${FD_DIR}/src/vision/detect.cpp ${FD_DIR}/src/vision/group.cpp)
+  ${FD_DIR}/src/vision/image.cpp ${FD_DIR}/src/vision/detect.cpp ${FD_DIR}/src/vision/group.cpp
+  ${FD_DIR}/src/track/tracker.cpp ${FD_DIR}/src/app/app.cpp)
 set(FD_FLAGS -fno-exceptions -fno-rtti -Wall -Wextra)
 
 # fd_variant(<name> <xml> <header dir>) -> static library fd_<name> built against that cascade.

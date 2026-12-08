@@ -43,7 +43,7 @@ void equalize(uint8_t* img, int w, int h) {
 
 // Q16 source coordinate of destination index d -> integer index + Q8 fraction (clamped).
 static inline void src_coord(int r0, int d, uint32_t s, int lim, int& i, int& f) {
-    int32_t q = (r0 << 16) + (int32_t)(((uint32_t)(2 * d + 1) * s) >> 1) - 32768;
+    int32_t q = r0 * 65536 + (int32_t)(((uint32_t)(2 * d + 1) * s) >> 1) - 32768;
     if (q < 0) q = 0;
     i = q >> 16;
     f = (q >> 8) & 255;

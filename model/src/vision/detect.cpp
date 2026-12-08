@@ -170,6 +170,7 @@ bool Detector::next_level() {
 }
 
 void Detector::prepare_level() {
+    const uint32_t t0 = fd_cycles();
     const uint8_t* src;
     int sstride;
     if (s_ == 65536 && roi_.x == 0 && roi_.y == 0) {   // identity resample: integrate the source directly
@@ -182,6 +183,7 @@ void Detector::prepare_level() {
     }
     integral(src, lw_, lh_, sstride, g_ii, g_sq);
     prepared_ = true;
+    prep_cycles += fd_cycles() - t0;
 }
 
 bool Detector::step(uint32_t budget, uint32_t max_rows) {

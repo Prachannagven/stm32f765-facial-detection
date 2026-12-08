@@ -5,7 +5,9 @@ Only the selected JPEGs are pulled out of the remote WIDER_val.zip via HTTP rang
 Selection ("easy-like", documented in README): 1-3 faces, every face valid, no heavy occlusion,
 typical pose; after a 4:3 crop scaled to 160x120 every face is 24..110 px; at most 4 per event.
 Output: NAME.pgm (160x120 gray) and labels.txt lines "NAME x y w h [x y w h ...]".
-Also downloads the cascade XMLs into data/cascades/.
+Also downloads the cascade XMLs into data/cascades/ and renders data/video/: a synthetic
+120-frame sequence (pan/zoom/noise over eval image w00, face enters from off-frame) with
+truth.txt lines "frame cx cy w h visible".
 """
 import io, os, sys, urllib.request, zipfile
 import cv2
@@ -97,6 +99,34 @@ def main():
         if not os.path.exists(dst):
             urllib.request.urlretrieve(CV + c, dst)
     ev = os.path.join(root, 'eval')
+    if not os.path.exists(os.path.join(ev, 'labels.txt')):
+        fetch_wider(ev)
+    make_video(ev, os.path.join(root, 'video'))
+
+
+def make_video(ev, out, n=120):
+    name, *box = open(os.path.join(ev, 'labels.txt')).readline().split()
+    fx, fy, fw, fh = map(int, box)
+    src = cv2.imread(os.path.join(ev, name + '.pgm'), cv2.IMREAD_GRAYSCALE)
+    os.makedirs(out, exist_ok=True)
+    rng, truth = np.random.default_rng(1), []
+    for t in range(n):
+        z = 1 + 0.15 * np.sin(2 * np.pi * t / 60)                  # zoom
+        u = -25 + 3 * t if t < 35 else 80 + 30 * np.sin(2 * np.pi * (t - 35) / 40)
+        v = 60 + 8 * np.sin(2 * np.pi * t / 50)
+        cx, cy = fx + fw / 2, fy + fh / 2
+        M = np.float32([[z, 0, u - z * cx], [0, z, v - z * cy]])   # src -> frame
+        f = cv2.warpAffine(src, M, (OUT_W, OUT_H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=int(src.mean()))
+        f = np.clip(f + rng.normal(0, 2, f.shape), 0, 255).astype(np.uint8)
+        cv2.imwrite(os.path.join(out, 'f%04d.pgm' % t), f)
+        w, h = fw * z, fh * z
+        vis = int(u - w / 2 >= 0 and u + w / 2 <= OUT_W and v - h / 2 >= 0 and v + h / 2 <= OUT_H)
+        truth.append('%d %.1f %.1f %.1f %.1f %d' % (t, u, v, w, h, vis))
+    with open(os.path.join(out, 'truth.txt'), 'w') as f:
+        f.write('\n'.join(truth) + '\n')
+
+
+def fetch_wider(ev):
     os.makedirs(ev, exist_ok=True)
     split = zipfile.ZipFile(io.BytesIO(urllib.request.urlopen(HF + 'wider_face_split.zip').read()))
     gt = parse_gt(split.read('wider_face_split/wider_face_val_bbx_gt.txt').decode())
