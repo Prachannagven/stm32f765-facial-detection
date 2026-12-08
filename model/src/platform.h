@@ -8,7 +8,11 @@
 #include "stm32f7xx.h"   // CMSIS core: __USADA8, DWT, SCB cache ops
 // Linker must provide these output sections (see README "Memory plan"):
 //   .dtcm_bss (NOLOAD) in DTCM 0x20000000, .dtcm_data (copied) optional.
+#ifdef FD_NO_DTCM   // linker script without a DTCM region: everything stays in SRAM
+#define FD_DTCM __attribute__((aligned(4)))
+#else
 #define FD_DTCM __attribute__((section(".dtcm_bss"), aligned(4)))
+#endif
 #define FD_ALIGN32 __attribute__((aligned(32)))   // cache-line aligned (DMA buffers)
 static inline uint32_t fd_usada8(uint32_t a, uint32_t b, uint32_t acc) { return __USADA8(a, b, acc); }
 static inline uint32_t fd_cycles(void) { return DWT->CYCCNT; }

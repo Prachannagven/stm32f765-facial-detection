@@ -59,22 +59,14 @@ uint8_t App::motion(const uint8_t* g) {
     return (uint8_t)(sad / (TW * TH));
 }
 
-int App::process_rgb565(const uint16_t* frame, int w, int h, bool swap, uint32_t cap) {
-    const uint32_t t0 = fd_cycles();
-    gray_from_rgb565(frame, w, h, swap, g_work, FD_BASE_W, FD_BASE_H);
-    return run(g_work, cap, fd_cycles() - t0);
-}
-
-int App::process_gray(const uint8_t* gray, uint32_t cap) { return run(gray, cap, 0); }
-
-int App::run(const uint8_t* gray, uint32_t cap, uint32_t down) {
+int App::process_gray(const uint8_t* gray, uint32_t cap, uint32_t down) {
     const uint32_t t0 = fd_cycles();
     uint32_t cyc[ST_N] = {0};
     cyc[ST_CAPTURE] = cap;
     cyc[ST_DOWNSCALE] = down;
     if (sp.equalize) {
         const uint32_t te = fd_cycles();
-        if (gray != g_work) memcpy(g_work, gray, sizeof(g_work));
+        memcpy(g_work, gray, sizeof(g_work));
         equalize(g_work, FD_BASE_W, FD_BASE_H);
         gray = g_work;
         cyc[ST_DOWNSCALE] += fd_cycles() - te;
@@ -98,6 +90,7 @@ int App::run(const uint8_t* gray, uint32_t cap, uint32_t down) {
         if (first_ || mot >= sp.motion_thr || frame_ - last_full_ >= sp.force_every || trk.count() == 0) {
             memcpy(g_snap, gray, sizeof(g_snap));
             det_.begin_full(Gray{g_snap, FD_BASE_W, FD_BASE_H, FD_BASE_W}, dp);
+            trk.mark_snapshot();
             full_active_ = true;
             first_ = false;
             last_full_ = frame_;
@@ -112,7 +105,7 @@ int App::run(const uint8_t* gray, uint32_t cap, uint32_t down) {
             Face f[FD_MAX_FACES];
             const int n = det_.faces(f, FD_MAX_FACES);
             const uint32_t tt = fd_cycles();
-            trk.update(f, n, Gray{g_snap, FD_BASE_W, FD_BASE_H, FD_BASE_W}, true);
+            trk.update(f, n, Gray{g_snap, FD_BASE_W, FD_BASE_H, FD_BASE_W}, true, last_full_ != frame_);
             upd = fd_cycles() - tt;
             full_active_ = false;
         }

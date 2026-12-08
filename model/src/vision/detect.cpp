@@ -144,6 +144,7 @@ void Detector::begin(const Gray& img, const DetectParams& p, Rect roi, uint32_t 
     nwin_ = 0;
     done_ = false;
     prepared_ = false;
+    if (roi.w < FC_WIN_W || roi.h < FC_WIN_H) { done_ = true; return; }
     // advance to the first level that passes the size filters
     for (;;) {
         if (!next_level()) { done_ = true; return; }
@@ -191,7 +192,10 @@ bool Detector::step(uint32_t budget, uint32_t max_rows) {
     const int nst = p_.max_stages && p_.max_stages < FC_NUM_STAGES ? p_.max_stages : FC_NUM_STAGES;
     uint32_t rows = 0;
     while (!done_) {
-        if (!prepared_) prepare_level();
+        if (!prepared_) {
+            if (fd_cycles() - t0 >= budget) return false;   // a level prepare is ~1 ms at 160x120
+            prepare_level();
+        }
         const int ww = (FC_WIN_W * s_ + 32768) >> 16, wh = (FC_WIN_H * s_ + 32768) >> 16;
         for (; y_ <= lh_ - FC_WIN_H; y_ += step_) {
             if (rows >= max_rows || fd_cycles() - t0 >= budget) return false;
@@ -214,7 +218,7 @@ bool Detector::step(uint32_t budget, uint32_t max_rows) {
 }
 
 int Detector::faces(Face* out, int max_out) const {
-    Rect r[FD_MAX_HITS];
+    static Rect r[FD_MAX_HITS];   // static: keeps 4 KB off the (small) main stack
     for (int i = 0; i < nhits_; i++) r[i] = hits_[i].r;
     return group_rects(r, nhits_, out, max_out, p_.min_neighbors, p_.eps_pct);
 }

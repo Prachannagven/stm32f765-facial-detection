@@ -102,9 +102,17 @@ int Tracker::count() const {
     return n;
 }
 
-void Tracker::grab_template(Track& t, const Gray& img) {
-    sample(img, t.kf.x[0], t.kf.x[1], t.kf.x[2], FD_TMPL, 0, t.tmpl);
+void Tracker::grab_template(Track& t, const Gray& img, const Face& f) {
+    sample(img, f.x + f.w * 0.5f, f.y + f.h * 0.5f, f.w, FD_TMPL, 0, t.tmpl);
     t.has_tmpl = true;
+}
+
+void Tracker::mark_snapshot() {
+    for (auto& t : t_) {
+        t.has_snap = t.state != 0;
+        t.snap[0] = t.kf.x[0];
+        t.snap[1] = t.kf.x[1];
+    }
 }
 
 void Tracker::predict() {
@@ -128,15 +136,20 @@ void Tracker::refine(const Gray& img) {
     }
 }
 
-void Tracker::update(const Face* f, int n, const Gray& img, bool spawn) {
+void Tracker::update(const Face* f, int n, const Gray& img, bool spawn, bool stale) {
     bool det_used[FD_MAX_FACES] = {false}, trk_used[FD_MAX_TRACKS] = {false};
+    float ox[FD_MAX_TRACKS] = {0}, oy[FD_MAX_TRACKS] = {0};   // track motion since the snapshot
     if (n > FD_MAX_FACES) n = FD_MAX_FACES;
+    for (int i = 0; i < FD_MAX_TRACKS && stale; i++)
+        if (t_[i].state && t_[i].has_snap) { ox[i] = t_[i].kf.x[0] - t_[i].snap[0]; oy[i] = t_[i].kf.x[1] - t_[i].snap[1]; }
     // greedy: repeatedly take the best remaining (track, detection) pair
     for (;;) {
         int bi = -1, bj = -1, best = p.iou_pct - 1;
         for (int i = 0; i < FD_MAX_TRACKS; i++) {
             if (!t_[i].state || trk_used[i]) continue;
-            const Rect tr = kf_rect(t_[i].kf);
+            Rect tr = kf_rect(t_[i].kf);
+            tr.x = (int16_t)(tr.x - ox[i]);
+            tr.y = (int16_t)(tr.y - oy[i]);
             for (int j = 0; j < n; j++) {
                 if (det_used[j]) continue;
                 const int v = iou_pct(tr, Rect{f[j].x, f[j].y, f[j].w, f[j].h});
@@ -146,11 +159,11 @@ void Tracker::update(const Face* f, int n, const Gray& img, bool spawn) {
         if (bi < 0) break;
         trk_used[bi] = det_used[bj] = true;
         Track& t = t_[bi];
-        t.kf.update_pos(f[bj].x + f[bj].w * 0.5f, f[bj].y + f[bj].h * 0.5f, p.r_det);
+        t.kf.update_pos(f[bj].x + f[bj].w * 0.5f + ox[bi], f[bj].y + f[bj].h * 0.5f + oy[bi], p.r_det);
         t.kf.update_size(f[bj].w, f[bj].h, p.r_size);
         t.misses = 0;
         if (++t.hits >= p.confirm_hits) t.state = 2;
-        grab_template(t, img);
+        grab_template(t, img, f[bj]);
     }
     for (int i = 0; i < FD_MAX_TRACKS; i++) {
         Track& t = t_[i];
@@ -168,8 +181,9 @@ void Tracker::update(const Face* f, int n, const Gray& img, bool spawn) {
             t.hits = 1;
             t.misses = 0;
             t.kf.init(f[j].x + f[j].w * 0.5f, f[j].y + f[j].h * 0.5f, f[j].w, f[j].h, 4.0f, 4.0f);
+            t.has_snap = false;
             if (p.confirm_hits <= 1) t.state = 2;
-            grab_template(t, img);
+            grab_template(t, img, f[j]);
             break;
         }
     }
@@ -189,7 +203,8 @@ int Tracker::rois(Rect* out, int max, int iw, int ih) const {
         const int w = (int)(t.kf.x[2] * 2.0f), h = (int)(t.kf.x[3] * 2.0f);   // 2x the face box
         int x = (int)t.kf.x[0] - w / 2, y = (int)t.kf.x[1] - h / 2;
         x = imax(0, x); y = imax(0, y);
-        out[k++] = Rect{(int16_t)x, (int16_t)y, (int16_t)imin(w, iw - x), (int16_t)imin(h, ih - y)};
+        const int rw = imin(w, iw - x), rh = imin(h, ih - y);
+        if (rw >= cascade_win_w() && rh >= cascade_win_h()) out[k++] = Rect{(int16_t)x, (int16_t)y, (int16_t)rw, (int16_t)rh};
     }
     return k;
 }

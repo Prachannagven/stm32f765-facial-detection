@@ -38,9 +38,8 @@ public:
 
     void init();
     // gray: FD_BASE_W x FD_BASE_H, stride FD_BASE_W; must stay valid for the call only.
-    int process_gray(const uint8_t* gray, uint32_t capture_cyc);
-    // Camera RGB565 frame (integer multiple of the base size), converted then processed.
-    int process_rgb565(const uint16_t* frame, int w, int h, bool swap, uint32_t capture_cyc);
+    // capture_cyc / downscale_cyc: time spent before the call (waiting for / converting the frame).
+    int process_gray(const uint8_t* gray, uint32_t capture_cyc, uint32_t downscale_cyc = 0);
     int tracks(TrackOut* out, int max) const { return trk.outputs(out, max); }
     void draw(uint8_t* img, int w, int h, int scale) const;
     const Stats& stats() const { return st_; }
@@ -48,7 +47,6 @@ public:
     uint32_t full_passes = 0, roi_passes = 0, motion_skips = 0, last_cyc[ST_N] = {0};
 
 private:
-    int run(const uint8_t* gray, uint32_t cap, uint32_t down);
     uint8_t motion(const uint8_t* g);
     void emit(uint32_t* cyc);
     void report();

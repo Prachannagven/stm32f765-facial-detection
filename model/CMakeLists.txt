@@ -37,10 +37,15 @@ endfunction()
 fd_variant(main ${FD_CASCADE} ${FD_DIR}/generated)
 
 if(CMAKE_CROSSCOMPILING)
-  # Target: firmware/toolchain-arm.cmake. Link fd_main into the CubeMX project; it needs the
-  # CMSIS device header (stm32f7xx.h) on the include path, e.g. -DFD_CMSIS_INCLUDES="a;b".
-  target_include_directories(fd_main PUBLIC ${FD_CMSIS_INCLUDES})
-  target_compile_definitions(fd_main PUBLIC STM32F765xx)
+  # Target build (firmware/arm-gcc.cmake or the CubeMX toolchain via add_subdirectory). The glue
+  # needs the CubeMX HAL headers + hal_conf; defaults to the ov7670_camera project next to model/.
+  set(FD_CUBE ${FD_DIR}/../firmware/ov7670_camera CACHE PATH "CubeMX project providing HAL/CMSIS headers")
+  set(FD_TARGET_INCLUDES ${FD_CUBE}/Inc ${FD_CUBE}/Drivers/STM32F7xx_HAL_Driver/Inc
+      ${FD_CUBE}/Drivers/CMSIS/Device/ST/STM32F7xx/Include ${FD_CUBE}/Drivers/CMSIS/Include CACHE STRING "")
+  option(FD_NO_DTCM "Linker script has no .dtcm_bss section" OFF)
+  target_include_directories(fd_main PUBLIC ${FD_TARGET_INCLUDES})
+  target_compile_definitions(fd_main PUBLIC STM32F765xx USE_HAL_DRIVER $<$<BOOL:${FD_NO_DTCM}>:FD_NO_DTCM>)
+  target_compile_options(fd_main PRIVATE -O2 -fno-threadsafe-statics)
   target_sources(fd_main PRIVATE ${FD_DIR}/src/app/camera_stm32.cpp)
   return()
 endif()

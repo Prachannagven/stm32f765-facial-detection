@@ -3,6 +3,7 @@
 //   fd_host_X track  [opts] DIR [OUTDIR] runs the full app (scheduler+tracker) on DIR/*.pgm|ppm (sorted)
 // opts: --raw --equalize --scale F --min-neighbors N --step-small N --step-big N --min-size N
 //       --stages N --slice-rows N (detect: resumable pass, N rows per step)
+//       --budget-us N (track: per-frame budget on the host clock, forces sliced full passes)
 #include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -64,7 +65,7 @@ int main(int argc, char** argv) {
     const std::string mode = argv[1];
     DetectParams dp;
     bool raw = false, eq = false;
-    int slice = 0;
+    int slice = 0, budget_us = 0;
     std::vector<std::string> in;
     for (int i = 2; i < argc; i++) {
         std::string a = argv[i];
@@ -78,6 +79,7 @@ int main(int argc, char** argv) {
         else if (a == "--min-size") dp.min_size = (uint16_t)val();
         else if (a == "--stages") dp.max_stages = (uint8_t)val();
         else if (a == "--slice-rows") slice = (int)val();
+        else if (a == "--budget-us") budget_us = (int)val();
         else in.push_back(a);
     }
     cascade_init();
@@ -123,6 +125,10 @@ int main(int argc, char** argv) {
         app.sp.text = true;
         app.sp.equalize = eq;
         app.sp.stats_every = 0;
+        if (budget_us) {   // host-clock budget, to exercise sliced full passes
+            app.sp.budget_cyc = (uint32_t)budget_us * (FD_CPU_HZ / 1000000u);
+            app.sp.reserve_cyc = 0;
+        }
         app.init();
         std::vector<uint8_t> gray(FD_BASE_W * FD_BASE_H);
         for (const auto& f : files) {

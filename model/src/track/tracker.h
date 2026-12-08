@@ -37,8 +37,12 @@ public:
     void reset();
     void predict();
     void refine(const Gray& img);                                   // template step, every frame
-    // Detections (and the image they were computed on). spawn=false for ROI passes.
-    void update(const Face* f, int n, const Gray& img, bool spawn);
+    // Call when a (possibly multi-frame) full detection pass starts on a snapshot of this frame.
+    void mark_snapshot();
+    // Detections and the image they were computed on. spawn=false for ROI passes.
+    // stale=true: detections refer to the mark_snapshot() frame; they are matched against where each
+    // track was then and applied shifted by the track's motion since.
+    void update(const Face* f, int n, const Gray& img, bool spawn, bool stale = false);
     int outputs(TrackOut* out, int max) const;                     // confirmed tracks
     int rois(Rect* out, int max, int img_w, int img_h) const;      // search areas for ROI detection
     int count() const;
@@ -47,11 +51,13 @@ private:
     struct Track {
         uint16_t id, hits;
         uint8_t state, misses;   // state: 0 free, 1 tentative, 2 confirmed
+        bool has_snap;
+        float snap[2];           // centre at mark_snapshot()
         Kalman kf;
         uint8_t tmpl[FD_TMPL * FD_TMPL];
         bool has_tmpl;
     };
-    void grab_template(Track& t, const Gray& img);
+    void grab_template(Track& t, const Gray& img, const Face& f);
     Track t_[FD_MAX_TRACKS];
     uint16_t next_id_ = 1;
 };
