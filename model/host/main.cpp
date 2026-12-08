@@ -1,0 +1,118 @@
+// Host runner.
+//   fd_host_X detect [opts] IMG.pgm...   prints "image/hit/face" lines like tools/ref_detector.py
+//   fd_host_X track  [opts] DIR [OUTDIR] runs the full app (scheduler+tracker) on DIR/*.pgm|ppm (sorted)
+// opts: --raw --equalize --scale F --min-neighbors N --step-small N --step-big N --min-size N
+//       --stages N --slice-rows N (detect: resumable pass, N rows per step)
+#include <dirent.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <algorithm>
+#include <string>
+#include <vector>
+#include "vision.h"
+
+using namespace fd;
+
+static bool read_pnm(const char* path, std::vector<uint8_t>& out, int& w, int& h) {
+    FILE* f = fopen(path, "rb");
+    if (!f) return false;
+    char magic[3] = {0};
+    int maxv = 0;
+    bool ok = fscanf(f, "%2s", magic) == 1;
+    // skip comments between header tokens
+    auto num = [&](int& v) {
+        int c;
+        while ((c = fgetc(f)) != EOF) {
+            if (c == '#') { while ((c = fgetc(f)) != EOF && c != '\n') {} }
+            else if (!isspace(c)) { ungetc(c, f); break; }
+        }
+        return fscanf(f, "%d", &v) == 1;
+    };
+    ok = ok && num(w) && num(h) && num(maxv) && maxv == 255;
+    fgetc(f);
+    const bool rgb = !strcmp(magic, "P6");
+    ok = ok && (rgb || !strcmp(magic, "P5"));
+    std::vector<uint8_t> raw(ok ? (size_t)w * h * (rgb ? 3 : 1) : 0);
+    ok = ok && fread(raw.data(), 1, raw.size(), f) == raw.size();
+    fclose(f);
+    if (!ok) return false;
+    out.resize((size_t)w * h);
+    for (int i = 0; i < w * h; i++)
+        out[i] = rgb ? (uint8_t)((77 * raw[3 * i] + 150 * raw[3 * i + 1] + 29 * raw[3 * i + 2] + 128) >> 8) : raw[i];
+    return true;
+}
+
+static void write_pgm(const std::string& path, const uint8_t* px, int w, int h) {
+    FILE* f = fopen(path.c_str(), "wb");
+    if (!f) return;
+    fprintf(f, "P5\n%d %d\n255\n", w, h);
+    fwrite(px, 1, (size_t)w * h, f);
+    fclose(f);
+}
+
+static void draw_rect(uint8_t* px, int w, int h, int x0, int y0, int rw, int rh, uint8_t v) {
+    for (int x = x0; x < x0 + rw; x++)
+        for (int y : {y0, y0 + rh - 1})
+            if (x >= 0 && x < w && y >= 0 && y < h) px[y * w + x] = v;
+    for (int y = y0; y < y0 + rh; y++)
+        for (int x : {x0, x0 + rw - 1})
+            if (x >= 0 && x < w && y >= 0 && y < h) px[y * w + x] = v;
+}
+
+static std::string base(const std::string& p) { return p.substr(p.find_last_of('/') + 1); }
+
+int main(int argc, char** argv) {
+    if (argc < 3) {
+        fprintf(stderr, "usage: %s detect|track [opts] inputs...\n", argv[0]);
+        return 2;
+    }
+    const std::string mode = argv[1];
+    DetectParams dp;
+    bool raw = false, eq = false;
+    int slice = 0;
+    std::vector<std::string> in;
+    for (int i = 2; i < argc; i++) {
+        std::string a = argv[i];
+        auto val = [&]() { return i + 1 < argc ? atof(argv[++i]) : 0.0; };
+        if (a == "--raw") raw = true;
+        else if (a == "--equalize") eq = true;
+        else if (a == "--scale") dp.scale_q16 = (uint32_t)(val() * 65536 + 0.5);
+        else if (a == "--min-neighbors") dp.min_neighbors = (uint8_t)val();
+        else if (a == "--step-small") dp.step_small = (uint8_t)val();
+        else if (a == "--step-big") dp.step_big = (uint8_t)val();
+        else if (a == "--min-size") dp.min_size = (uint16_t)val();
+        else if (a == "--stages") dp.max_stages = (uint8_t)val();
+        else if (a == "--slice-rows") slice = (int)val();
+        else in.push_back(a);
+    }
+    cascade_init();
+
+    if (mode == "detect") {
+        static Detector det;
+        for (const auto& path : in) {
+            std::vector<uint8_t> img;
+            int w, h;
+            if (!read_pnm(path.c_str(), img, w, h) || w > FD_BASE_W || h > FD_BASE_H) {
+                fprintf(stderr, "%s: unreadable or larger than %dx%d\n", path.c_str(), FD_BASE_W, FD_BASE_H);
+                return 1;
+            }
+            if (eq) equalize(img.data(), w, h);
+            det.begin_full(Gray{img.data(), w, h, w}, dp);
+            int steps = 0;
+            while (!det.step(0xFFFFFFFFu, slice ? slice : 0xFFFFFFFFu)) steps++;
+            Face faces[FD_MAX_FACES];
+            const int nf = det.faces(faces, FD_MAX_FACES);
+            printf("image %s raw %d faces %d\n", base(path).c_str(), det.num_hits(), nf);
+            if (raw)
+                for (int k = 0; k < det.num_hits(); k++)
+                    printf("hit %d %d %d\n", det.hits()[k].lvl, det.hits()[k].lx, det.hits()[k].ly);
+            for (int k = 0; k < nf; k++) printf("face %d %d %d %d %d\n", faces[k].x, faces[k].y, faces[k].w, faces[k].h, faces[k].n);
+            if (slice) fprintf(stderr, "%s: %u windows, %d slices\n", base(path).c_str(), det.windows(), steps + 1);
+        }
+        return 0;
+    }
+    // TRACK_MODE
+    fprintf(stderr, "unknown mode %s\n", mode.c_str());
+    return 2;
+}
