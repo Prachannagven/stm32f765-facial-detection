@@ -4,6 +4,7 @@
 // opts: --raw --equalize --scale F --min-neighbors N --step-small N --step-big N --min-size N
 //       --stages N --slice-rows N (detect: resumable pass, N rows per step)
 //       --budget-us N (track: per-frame budget on the host clock, forces sliced full passes)
+//       --binary (track: emit the target's binary packets)  --stats N (timing report every N frames)
 #include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -65,7 +66,8 @@ int main(int argc, char** argv) {
     const std::string mode = argv[1];
     DetectParams dp;
     bool raw = false, eq = false;
-    int slice = 0, budget_us = 0;
+    int slice = 0, budget_us = 0, stats = 0;
+    bool binary = false;
     std::vector<std::string> in;
     for (int i = 2; i < argc; i++) {
         std::string a = argv[i];
@@ -80,6 +82,8 @@ int main(int argc, char** argv) {
         else if (a == "--stages") dp.max_stages = (uint8_t)val();
         else if (a == "--slice-rows") slice = (int)val();
         else if (a == "--budget-us") budget_us = (int)val();
+        else if (a == "--binary") binary = true;
+        else if (a == "--stats") stats = (int)val();
         else in.push_back(a);
     }
     cascade_init();
@@ -122,9 +126,9 @@ int main(int argc, char** argv) {
         const std::string outdir = in.size() > 1 ? in[1] : "";
         static App app;
         app.dp = dp;
-        app.sp.text = true;
+        app.sp.text = !binary;
         app.sp.equalize = eq;
-        app.sp.stats_every = 0;
+        app.sp.stats_every = (uint16_t)stats;
         if (budget_us) {   // host-clock budget, to exercise sliced full passes
             app.sp.budget_cyc = (uint32_t)budget_us * (FD_CPU_HZ / 1000000u);
             app.sp.reserve_cyc = 0;
@@ -155,7 +159,7 @@ int main(int argc, char** argv) {
         }
         const Stats& st = app.stats();
         fprintf(stderr, "%lu frames, %u full passes, %u roi passes, %u motion skips, %lu over budget (host clock)\n",
-                (unsigned long)st.n, app.full_passes, app.roi_passes, app.motion_skips, (unsigned long)st.over_budget);
+                (unsigned long)app.frame(), app.full_passes, app.roi_passes, app.motion_skips, (unsigned long)st.over_budget);
         return 0;
     }
     fprintf(stderr, "unknown mode %s\n", mode.c_str());

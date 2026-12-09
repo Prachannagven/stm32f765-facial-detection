@@ -1,7 +1,8 @@
 // STM32F765 glue: DCMI capture (DMA, triple-buffered), cache maintenance, USB CDC output, main loop.
-// Integration (firmware/ov7670_camera, see README):
+// Integration (firmware/ov7670_camera, see README and firmware/ov7670_camera.patch):
+//   - sensor:  fd_ov7670_yuv_qvga(OV7670_WriteReg);           (FD_CAM_YUV_DECIM=1)
 //   - from HAL_DCMI_FrameEventCallback():  fd_dcmi_frame_event(hdcmi);
-//   - after MX_*_Init() and the sensor setup:  fd_run(&hdcmi, frame_buffer, sizeof(frame_buffer));
+//   - after MX_*_Init():  fd_run(&hdcmi, frame_buffer, sizeof(frame_buffer));   (never returns)
 #include <string.h>
 #include "app.h"
 #include "platform.h"
@@ -54,6 +55,36 @@ void fd::fd_write(const void* data, uint32_t len) {
         p += n;
         len -= n;
     }
+}
+
+// OV7670 -> QVGA YUV422 (YUYV, Y first), full range. Window/scaling values follow the Linux
+// ov7670 driver (qvga: hstart 164, hstop 20, vstart 14, vstop 494). Frame rate depends on XCLK and
+// CLKRC/DBLV: check the "fps" line of the timing report and adjust 0x11 / 0x6B if below 24.
+extern "C" void fd_ov7670_yuv_qvga(void (*wr)(uint8_t reg, uint8_t val)) {
+    static const uint8_t regs[][2] = {
+        {0x12, 0x80},                                       // COM7 reset
+        {0x11, 0x01},                                       // CLKRC: internal clock = XCLK / 2
+        {0x6B, 0x0A},                                       // DBLV: PLL bypass, regulator on
+        {0x12, 0x10},                                       // COM7: QVGA, YUV
+        {0x0C, 0x04},                                       // COM3: DCW (scaling) enable
+        {0x3E, 0x19},                                       // COM14: manual scaling, PCLK / 2
+        {0x70, 0x3A}, {0x71, 0x35},                         // scaling X/Y (test pattern off)
+        {0x72, 0x11}, {0x73, 0xF1},                         // DCW /2 both axes, PCLK div /2
+        {0xA2, 0x02},                                       // PCLK delay
+        {0x17, 0x14}, {0x18, 0x02}, {0x32, 0xA4},           // HSTART/HSTOP/HREF
+        {0x19, 0x03}, {0x1A, 0x7B}, {0x03, 0x0A},           // VSTART/VSTOP/VREF
+        {0x3A, 0x04}, {0x3D, 0xC0},                         // TSLB / COM13: YUYV order, gamma, UV sat
+        {0x40, 0xC0}, {0x8C, 0x00}, {0x15, 0x00},           // COM15 full range, RGB444 off, COM10
+        {0x4F, 0x80}, {0x50, 0x80}, {0x51, 0x00},           // YUV colour matrix
+        {0x52, 0x22}, {0x53, 0x5E}, {0x54, 0x80}, {0x58, 0x9E},
+        {0x13, 0xE7},                                       // COM8: AGC, AWB, AEC on (auto exposure)
+        {0x14, 0x48},                                       // COM9: AGC ceiling 32x
+    };
+    for (unsigned i = 0; i < sizeof(regs) / sizeof(regs[0]); i++) {
+        wr(regs[i][0], regs[i][1]);
+        if (i == 0) HAL_Delay(100);   // after soft reset
+    }
+    HAL_Delay(300);                   // let AEC/AWB settle
 }
 
 extern "C" void fd_dcmi_frame_event(DCMI_HandleTypeDef* hdcmi) {

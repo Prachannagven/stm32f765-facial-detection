@@ -4,7 +4,8 @@
 #include <string.h>
 #include "fd_config.h"
 
-#if defined(__arm__) && !defined(FD_HOST)
+// FD_TARGET forces the target branch (used to syntax-check the glue with a host compiler).
+#if (defined(__arm__) || defined(FD_TARGET)) && !defined(FD_HOST)
 #include "stm32f7xx.h"   // CMSIS core: __USADA8, DWT, SCB cache ops
 // Linker must provide these output sections (see README "Memory plan"):
 //   .dtcm_bss (NOLOAD) in DTCM 0x20000000, .dtcm_data (copied) optional.

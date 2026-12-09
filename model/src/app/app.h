@@ -53,6 +53,8 @@ private:
     Detector det_;
     Stats st_;
     uint32_t frame_ = 0, last_full_ = 0;
+    uint32_t t_prev_ = 0, n_iv_ = 0;   // frame-start timestamps -> measured fps
+    uint64_t span_ = 0;
     bool full_active_ = false, first_ = true;
 };
 

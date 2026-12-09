@@ -4,7 +4,8 @@
   opencv : cv2.CascadeClassifier float detectMultiScale [if cv2 importable]
   file   : detections from the host runner (--dets FILE, lines "image NAME ..."/"face x y w h n")
 A detection matches a label if IoU >= 0.4 (Haar boxes are square, WIDER boxes are tall).
-Tracking: eval.py --track data/video/truth.txt TRACKS.txt  (TRACKS = fd_host track stdout)
+Tracking: eval.py --track data/video/truth.txt TRACKS.txt  (TRACKS = fd_host track stdout);
+  exits 1 unless >= 95% of visible frames are tracked with no ID switch or false track.
 """
 import argparse, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -76,6 +77,7 @@ def eval_track(truth_path, tracks_path, iou_thr):
     print('tracked %d/%d visible frames, id switches %d, false track-frames %d' % (hit_frames, vis_frames, switches, fp))
     if errs:
         print('centre error: mean %.2f px, max %.2f px' % (sum(errs) / len(errs), max(errs)))
+    return hit_frames >= 0.95 * vis_frames and switches == 0 and fp == 0
 
 
 def main():
@@ -89,7 +91,7 @@ def main():
     ap.add_argument('--iou', type=float, default=0.4)
     a = ap.parse_args()
     if a.track:
-        return eval_track(a.track[0], a.track[1], 0.3)
+        sys.exit(0 if eval_track(a.track[0], a.track[1], 0.3) else 1)
     gt = {}
     for line in open(os.path.join(a.eval_dir, 'labels.txt')):
         t = line.split()

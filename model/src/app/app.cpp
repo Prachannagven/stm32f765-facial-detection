@@ -43,6 +43,8 @@ void App::init() {
     st_.reset();
     fd_cycles_init();
     frame_ = last_full_ = 0;
+    span_ = 0;
+    n_iv_ = 0;
     full_active_ = false;
     first_ = true;
 }
@@ -61,6 +63,8 @@ uint8_t App::motion(const uint8_t* g) {
 
 int App::process_gray(const uint8_t* gray, uint32_t cap, uint32_t down) {
     const uint32_t t0 = fd_cycles();
+    if (frame_) { span_ += t0 - t_prev_; n_iv_++; }   // per-interval: CYCCNT wraps every ~20 s
+    t_prev_ = t0;
     uint32_t cyc[ST_N] = {0};
     cyc[ST_CAPTURE] = cap;
     cyc[ST_DOWNSCALE] = down;
@@ -187,9 +191,13 @@ void App::report() {
     static const char* names[ST_N] = {"capture", "downscale", "integral", "detect", "track", "output", "total"};
     char buf[96];
     const uint32_t mhz = FD_CPU_HZ / 1000000u;
-    int len = snprintf(buf, sizeof(buf), "T frames=%lu over_budget=%lu full=%lu roi=%lu\r\n", (unsigned long)st_.n,
+    const uint32_t fps100 = span_ ? (uint32_t)((uint64_t)n_iv_ * FD_CPU_HZ * 100u / span_) : 0;
+    int len = snprintf(buf, sizeof(buf), "T frames=%lu fps=%lu.%02lu over_budget=%lu full=%lu roi=%lu\r\n",
+                       (unsigned long)st_.n, (unsigned long)(fps100 / 100), (unsigned long)(fps100 % 100),
                        (unsigned long)st_.over_budget, (unsigned long)full_passes, (unsigned long)roi_passes);
     fd_write(buf, (uint32_t)len);
+    span_ = 0;
+    n_iv_ = 0;
     for (int i = 0; i < ST_N; i++) {
         len = snprintf(buf, sizeof(buf), "T %-9s min %6lu avg %6lu max %6lu us\r\n", names[i], (unsigned long)(st_.mn[i] / mhz),
                        (unsigned long)(st_.sum[i] / st_.n / mhz), (unsigned long)(st_.mx[i] / mhz));

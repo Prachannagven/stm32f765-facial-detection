@@ -20,8 +20,28 @@ set(FD_SRC
   ${FD_DIR}/src/track/tracker.cpp ${FD_DIR}/src/app/app.cpp)
 set(FD_FLAGS -fno-exceptions -fno-rtti -Wall -Wextra)
 
+# Cascade XMLs live in data/ (git-ignored): fetch the official OpenCV files when missing.
+function(fd_fetch_cascade xml)
+  if(NOT EXISTS ${xml})
+    get_filename_component(n ${xml} NAME)
+    if(n MATCHES "^lbp")
+      set(url https://raw.githubusercontent.com/opencv/opencv/4.x/data/lbpcascades/${n})
+    else()
+      set(url https://raw.githubusercontent.com/opencv/opencv/4.x/data/haarcascades/${n})
+    endif()
+    message(STATUS "Downloading ${n}")
+    file(DOWNLOAD ${url} ${xml} STATUS st TLS_VERIFY ON)
+    list(GET st 0 code)
+    if(NOT code EQUAL 0)
+      file(REMOVE ${xml})
+      message(FATAL_ERROR "Could not download ${url}; place the file at ${xml}")
+    endif()
+  endif()
+endfunction()
+
 # fd_variant(<name> <xml> <header dir>) -> static library fd_<name> built against that cascade.
 function(fd_variant name xml gendir)
+  fd_fetch_cascade(${xml})
   add_custom_command(OUTPUT ${gendir}/face_cascade.h
     COMMAND ${CMAKE_COMMAND} -E make_directory ${gendir}
     COMMAND ${Python3_EXECUTABLE} ${FD_DIR}/tools/cascade_convert.py ${xml} ${gendir}/face_cascade.h
@@ -66,3 +86,10 @@ add_executable(fd_tests ${FD_DIR}/host/tests.cpp)
 target_link_libraries(fd_tests fd_default)
 target_compile_options(fd_tests PRIVATE ${FD_FLAGS})
 add_test(NAME unit COMMAND fd_tests)
+if(EXISTS ${FD_DIR}/data/video/truth.txt)   # rendered by tools/fetch_eval.py
+  add_test(NAME track_synth COMMAND sh -c "$<TARGET_FILE:fd_host_default> track ${FD_DIR}/data/video > track_synth.txt && python3 ${FD_DIR}/tools/eval.py --track ${FD_DIR}/data/video/truth.txt track_synth.txt")
+endif()
+set(FD_CUBE ${FD_DIR}/../firmware/ov7670_camera CACHE PATH "CubeMX project providing HAL/CMSIS headers")
+if(EXISTS ${FD_CUBE}/Drivers)
+  add_test(NAME target_syntax COMMAND sh ${FD_DIR}/host/target_check.sh ${FD_DIR} ${FD_CUBE} ${CMAKE_BINARY_DIR}/gen_default)
+endif()
